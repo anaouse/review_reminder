@@ -175,3 +175,19 @@ func UpdateProjectThreshold(path string, threshold int) error {
 	}
 	return nil
 }
+
+// UpdateProjectLines 更新指定项目的当前行数
+// 加一个注释让rr重载一下
+func UpdateProjectLines(path string, lines int) error {
+	cfg, err := LoadConfig()
+	if err != nil {
+		return err
+	}
+	for _, p := range cfg.Projects {
+		if p.Path == path {
+			p.CurrentLines = lines
+			return SaveConfig(cfg)
+		}
+	}
+	return nil
+}

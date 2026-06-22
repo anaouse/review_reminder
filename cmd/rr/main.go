@@ -108,10 +108,10 @@ func cmdList() *cobra.Command {
 				fmt.Println("暂无监控项目，使用 rr add 添加。")
 				return nil
 			}
-			fmt.Printf("%-6s  %-10s  %s\n", "序号", "已通知阈值", "路径")
-			fmt.Println(strings.Repeat("-", 60))
+			fmt.Printf("%-6s  %-10s  %-10s  %s\n", "序号", "当前行数", "已通知阈值", "路径")
+			fmt.Println(strings.Repeat("-", 70))
 			for i, p := range cfg.Projects {
-				fmt.Printf("%-6d  %-10d  %s\n", i+1, p.LastNotifiedThreshold, p.Path)
+				fmt.Printf("%-6d  %-10d  %-10d  %s\n", i+1, p.CurrentLines, p.LastNotifiedThreshold, p.Path)
 			}
 			return nil
 		},

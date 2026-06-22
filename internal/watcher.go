@@ -177,8 +177,14 @@ func (w *Watcher) checkProject(projectPath string) {
 		return
 	}
 
+	// 每次扫描都更新行数，无论是否触发阈值
+	if err := UpdateProjectLines(projectPath, lines); err != nil {
+		log.Printf("update lines %s: %v", projectPath, err)
+	}
+
 	threshold := NextThreshold(lines, project.LastNotifiedThreshold)
 	if threshold == 0 {
+		log.Printf("[%s] lines=%d, no threshold triggered", projectPath, lines)
 		return
 	}
 

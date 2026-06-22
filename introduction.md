@@ -56,6 +56,9 @@ go build -o rr.exe ./cmd/rr
 
 # 编译 Daemon（-H windowsgui 隐藏控制台窗口）
 go build -ldflags="-H windowsgui" -o rrd.exe ./cmd/rrd
+
+# nushell 一起编译
+go build -ldflags="-H windowsgui" -o rrd.exe ./cmd/rrd; go build -o rr.exe ./cmd/rr
 ```
 
 将 `rr.exe` 和 `rrd.exe` 放在同一目录下，rr 启动 daemon 时会在自身所在目录寻找 `rrd.exe`。
@@ -126,5 +129,3 @@ review_remind/
 ├── go.mod
 └── introduction.md
 ```
-
-每次扫描项目的时候把项目行数也记录上，即使没到1000行，我希望rr list的时候也可以看到项目行数，你看看源代码，该如何修改
