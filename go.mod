@@ -1,4 +1,4 @@
-module review_remind
+module review_reminder
 
 go 1.21
 

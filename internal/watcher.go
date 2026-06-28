@@ -11,18 +11,17 @@ import (
 	gitignore "github.com/sabhiram/go-gitignore"
 )
 
-// Watcher 管理多个项目的文件监听
 type Watcher struct {
 	fsWatcher *fsnotify.Watcher
 	mu        sync.Mutex
-	// projectDirs 记录当前正在监听的项目根路径集合
+	// projectDirs monitoring projects root dir
 	projectDirs map[string]struct{}
-	// debounce 用于防止短时间内重复触发统计
+	// debounce to avoid count frequently
 	debounce map[string]*time.Timer
 	stopCh   chan struct{}
 }
 
-// NewWatcher 创建一个 Watcher，需要调用 Run() 启动事件循环
+// create a Watcher，which need use Run()
 func NewWatcher() (*Watcher, error) {
 	fw, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -37,7 +36,7 @@ func NewWatcher() (*Watcher, error) {
 	return w, nil
 }
 
-// Reload 根据最新配置重新设置监听目录
+// Reload monitoring dir when config updates
 func (w *Watcher) Reload(projects []*Project) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -47,7 +46,7 @@ func (w *Watcher) Reload(projects []*Project) error {
 		newDirs[p.Path] = struct{}{}
 	}
 
-	// 移除已不在列表中的目录
+	// use deleted root dir to remove all sub dirs of deleted dir
 	for dir := range w.projectDirs {
 		if _, ok := newDirs[dir]; !ok {
 			w.removeProjectDirs(dir)
@@ -55,7 +54,7 @@ func (w *Watcher) Reload(projects []*Project) error {
 		}
 	}
 
-	// 添加新目录
+	// add new projects root dir
 	cfg, err := LoadConfig()
 	if err != nil {
 		return err
@@ -73,21 +72,23 @@ func (w *Watcher) Reload(projects []*Project) error {
 	return nil
 }
 
-// removeProjectDirs 将项目下所有子目录从 fsnotify 移除
+// fsnotify monitor individual dir, it is not recursive
+// there are lots of paths like projectA and projectB in w.fsWatcher.WatchList()
+// we just remove the dirs in root dir which do not start with ..
 func (w *Watcher) removeProjectDirs(root string) {
 	for _, watched := range w.fsWatcher.WatchList() {
 		rel, err := filepath.Rel(root, watched)
 		if err != nil {
 			continue
 		}
-		// rel 不以 ".." 开头说明是该项目下的路径
+
 		if rel != ".." && (len(rel) < 2 || rel[:2] != "..") {
 			_ = w.fsWatcher.Remove(watched)
 		}
 	}
 }
 
-// Run 启动事件循环，阻塞直到 Stop 被调用
+// Run to receive events
 func (w *Watcher) Run() {
 	for {
 		select {
@@ -107,13 +108,13 @@ func (w *Watcher) Run() {
 	}
 }
 
-// Stop 停止 Watcher
+// Stop the Watcher
 func (w *Watcher) Stop() {
 	close(w.stopCh)
 	_ = w.fsWatcher.Close()
 }
 
-// handleEvent 处理文件事件，找到归属项目后触发 debounce 统计
+//  handle event from file change with debouce mechinism
 func (w *Watcher) handleEvent(event fsnotify.Event) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -123,7 +124,7 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 		return
 	}
 
-	// debounce：500ms 内同一项目只触发一次统计
+	// event received -> set a timer, timer end, check the project, if new event received, reset the timer
 	if t, ok := w.debounce[projectPath]; ok {
 		t.Reset(500 * time.Millisecond)
 		return
@@ -137,7 +138,7 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 	})
 }
 
-// findProject 根据文件路径找到归属的项目根路径
+// event contains file path, and this function find the project path using file path
 func (w *Watcher) findProject(filePath string) string {
 	for dir := range w.projectDirs {
 		rel, err := filepath.Rel(dir, filePath)
@@ -199,9 +200,8 @@ func (w *Watcher) checkProject(projectPath string) {
 	}
 }
 
-// addDirsRecursive 递归将目录及子目录加入 watcher，跳过 .git 和 gitignore 排除的目录
+// add dirs to watcher recursively，ignore .git and dirs in gitignore
 func addDirsRecursive(fw *fsnotify.Watcher, root string, extensions []string) error {
-	// 尝试加载 .gitignore
 	var ignore *gitignore.GitIgnore
 	gitignorePath := filepath.Join(root, ".gitignore")
 	if _, err := os.Stat(gitignorePath); err == nil {
@@ -216,12 +216,10 @@ func addDirsRecursive(fw *fsnotify.Watcher, root string, extensions []string) er
 			return nil
 		}
 
-		// 跳过 .git
 		if d.Name() == ".git" {
 			return filepath.SkipDir
 		}
 
-		// gitignore 过滤目录
 		if ignore != nil {
 			rel, _ := filepath.Rel(root, path)
 			if ignore.MatchesPath(filepath.ToSlash(rel)) {

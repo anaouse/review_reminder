@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"review_remind/internal"
+	"review_reminder/internal"
 )
 
 const daemonPort = "57321"
@@ -91,6 +91,8 @@ func listenReload(watcher *internal.Watcher) {
 		if msg == "stop" {
 			log.Println("received stop signal")
 			watcher.Stop()
+			removePid()
+			ln.Close()
 			os.Exit(0)
 		}
 	}
@@ -111,7 +113,7 @@ func removePid() {
 	_ = os.Remove(path)
 }
 
-// setupLogger 将日志写到 ~/.review_remind/daemon.log
+// setupLogger 将日志写到 ~/.review_reminder/daemon.log
 func setupLogger() error {
 	dir, err := internal.ConfigDir()
 	if err != nil {

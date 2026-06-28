@@ -1,7 +1,8 @@
 package internal
 
 import (
-	"bufio"
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,23 +29,21 @@ func CountLines(projectPath string, extensions []string) (int, error) {
 
 	err := filepath.WalkDir(projectPath, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil // 跳过无法访问的路径
+			return nil
 		}
 
-		// 计算相对路径用于 gitignore 匹配
+		// use relative path to fit .gitignore
 		rel, err := filepath.Rel(projectPath, path)
 		if err != nil {
 			return nil
 		}
-		// 统一用正斜杠（gitignore 规范）
+		// use slash / to fit .gitignore
 		relSlash := filepath.ToSlash(rel)
 
-		// 跳过 .git 目录
 		if d.IsDir() && d.Name() == ".git" {
 			return filepath.SkipDir
 		}
 
-		// gitignore 过滤
 		if ignore != nil && ignore.MatchesPath(relSlash) {
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -56,16 +55,14 @@ func CountLines(projectPath string, extensions []string) (int, error) {
 			return nil
 		}
 
-		// 检查扩展名白名单
 		ext := strings.ToLower(filepath.Ext(path))
 		if _, ok := extSet[ext]; !ok {
 			return nil
 		}
 
-		// 统计行数
 		n, err := countFileLines(path)
 		if err != nil {
-			return nil // 跳过无法读取的文件
+			return nil // ignore files without permission
 		}
 		totalLines += n
 		return nil
@@ -74,7 +71,6 @@ func CountLines(projectPath string, extensions []string) (int, error) {
 	return totalLines, err
 }
 
-// countFileLines 统计单个文件的行数
 func countFileLines(path string) (int, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -83,26 +79,26 @@ func countFileLines(path string) (int, error) {
 	defer f.Close()
 
 	count := 0
-	scanner := bufio.NewScanner(f)
-	// 调大 buffer 应对超长行
-	buf := make([]byte, 1024*1024)
-	scanner.Buffer(buf, len(buf))
-	for scanner.Scan() {
-		count++
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := f.Read(buf)
+		count += bytes.Count(buf[:n], []byte{'\n'})
+		if err != nil {
+			if err == io.EOF {
+				return count, nil
+			}
+			return count, err
+		}
 	}
-	return count, scanner.Err()
 }
 
-// NextThreshold 根据当前行数和上次已通知的阈值，返回需要触发通知的阈值
-// 如果当前行数没有超过下一个千位节点，返回 0 表示不需要通知
+// return 0 means there is no need to notice
 func NextThreshold(currentLines, lastNotifiedThreshold int) int {
 	if currentLines <= 0 {
 		return 0
 	}
-	// 下一个应该触发的阈值 = lastNotifiedThreshold + 1000
 	next := ((lastNotifiedThreshold / 1000) + 1) * 1000
 	if currentLines >= next {
-		// 找到当前行数对应的最高千位节点
 		triggered := (currentLines / 1000) * 1000
 		return triggered
 	}

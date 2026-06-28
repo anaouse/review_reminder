@@ -7,14 +7,14 @@ import (
 	"sync"
 )
 
-// Project 表示一个被监控的项目
+// Project represents a monitored project
 type Project struct {
 	Path                  string `json:"path"`
 	LastNotifiedThreshold int    `json:"last_notified_threshold"`
 	CurrentLines          int    `json:"current_lines"`
 }
 
-// Config 是持久化的配置结构
+// Config is the persistent configuration structure
 type Config struct {
 	Projects   []*Project `json:"projects"`
 	Extensions []string   `json:"extensions"`
@@ -26,20 +26,21 @@ var defaultExtensions = []string{
 	".cs", ".rb", ".php", ".swift", ".kt", ".rs",
 	".scala", ".vue", ".svelte", ".css", ".scss",
 	".less", ".html", ".sql", ".sh", ".bash", ".ps1",
+	".bat",
 }
 
 var configMu sync.Mutex
 
-// ConfigDir 返回 ~/.review_remind 路径
+// ConfigDir returns the ~/.review_reminder path
 func ConfigDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".review_remind"), nil
+	return filepath.Join(home, ".review_reminder"), nil
 }
 
-// ConfigPath 返回 config.json 完整路径
+// ConfigPath returns the full config.json path
 func ConfigPath() (string, error) {
 	dir, err := ConfigDir()
 	if err != nil {
@@ -48,7 +49,7 @@ func ConfigPath() (string, error) {
 	return filepath.Join(dir, "config.json"), nil
 }
 
-// DaemonPidPath 返回 daemon.pid 完整路径
+// DaemonPidPath returns the full daemon.pid path
 func DaemonPidPath() (string, error) {
 	dir, err := ConfigDir()
 	if err != nil {
@@ -57,7 +58,7 @@ func DaemonPidPath() (string, error) {
 	return filepath.Join(dir, "daemon.pid"), nil
 }
 
-// LoadConfig 从磁盘读取配置，文件不存在则返回默认配置
+// LoadConfig reads configuration from disk; returns default config if the file does not exist
 func LoadConfig() (*Config, error) {
 	configMu.Lock()
 	defer configMu.Unlock()
@@ -88,7 +89,7 @@ func LoadConfig() (*Config, error) {
 	return &cfg, nil
 }
 
-// SaveConfig 将配置写入磁盘
+// SaveConfig writes configuration to disk
 func SaveConfig(cfg *Config) error {
 	configMu.Lock()
 	defer configMu.Unlock()
@@ -113,7 +114,7 @@ func SaveConfig(cfg *Config) error {
 	return os.WriteFile(path, data, 0644)
 }
 
-// AddProject 添加项目到配置，已存在则跳过，返回是否实际添加
+// AddProject adds a project to the config; skips if already present; returns whether it was actually added
 func AddProject(path string) (bool, error) {
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -135,7 +136,7 @@ func AddProject(path string) (bool, error) {
 	return true, SaveConfig(cfg)
 }
 
-// RemoveProject 从配置中移除项目，返回是否实际移除
+// RemoveProject removes a project from the config; returns whether it was actually removed
 func RemoveProject(path string) (bool, error) {
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -161,7 +162,7 @@ func RemoveProject(path string) (bool, error) {
 	return true, SaveConfig(cfg)
 }
 
-// UpdateProjectThreshold 更新指定项目的已通知阈值
+// UpdateProjectThreshold updates the notified threshold for the specified project
 func UpdateProjectThreshold(path string, threshold int) error {
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -176,8 +177,7 @@ func UpdateProjectThreshold(path string, threshold int) error {
 	return nil
 }
 
-// UpdateProjectLines 更新指定项目的当前行数
-// 加一个注释让rr重载一下
+// UpdateProjectLines updates the current line count for the specified project
 func UpdateProjectLines(path string, lines int) error {
 	cfg, err := LoadConfig()
 	if err != nil {

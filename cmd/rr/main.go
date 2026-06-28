@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"review_remind/internal"
+	"review_reminder/internal"
 
 	"github.com/spf13/cobra"
 )
