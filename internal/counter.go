@@ -1,98 +1,91 @@
 package internal
 
 import (
-	"bytes"
-	"io"
-	"os"
+	"bufio"
+	"fmt"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
-
-	gitignore "github.com/sabhiram/go-gitignore"
 )
 
-// CountLines 统计项目目录下所有代码文件的总行数
-// 根据项目根目录的 .gitignore 过滤文件，只统计 extensions 白名单内的文件
-func CountLines(projectPath string, extensions []string) (int, error) {
-	extSet := make(map[string]struct{}, len(extensions))
-	for _, e := range extensions {
-		extSet[strings.ToLower(e)] = struct{}{}
+// GetCurrentBranch returns the short branch name for the git repo at projectPath.
+func GetCurrentBranch(projectPath string) (string, error) {
+	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
+	cmd.Dir = projectPath
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// GitCountLines counts total lines of git-tracked files, excluding certain extensions.
+// It shells out to bash because xargs/wc -l requires a Unix-like environment on Windows.
+func GitCountLines(projectPath string, excludeExtensions []string) (int, error) {
+	excludeSet := make(map[string]struct{}, len(excludeExtensions))
+	for _, e := range excludeExtensions {
+		excludeSet[strings.ToLower(e)] = struct{}{}
 	}
 
-	// 尝试加载 .gitignore，不存在则忽略
-	var ignore *gitignore.GitIgnore
-	gitignorePath := filepath.Join(projectPath, ".gitignore")
-	if _, err := os.Stat(gitignorePath); err == nil {
-		ignore, _ = gitignore.CompileIgnoreFile(gitignorePath)
+	// bash -lc ensures git and xargs are available from Git Bash's environment
+	cmd := exec.Command("bash", "-lc", "git ls-files | xargs wc -l")
+	cmd.Dir = projectPath
+
+	// CombinedOutput captures both stdout (wc results) and stderr (wc: ... error lines)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return 0, fmt.Errorf("git ls-files pipeline: %w\n%s", err, string(out))
 	}
 
 	totalLines := 0
+	scanner := bufio.NewScanner(strings.NewReader(string(out)))
 
-	err := filepath.WalkDir(projectPath, func(path string, d os.DirEntry, err error) error {
+	for scanner.Scan() {
+		line := scanner.Text()
+
+		// Skip wc error messages, e.g. "wc: dist/assets/foo.js: No such file or directory"
+		if strings.HasPrefix(line, "wc:") {
+			continue
+		}
+
+		// Skip the summary line: "  3156 total"
+		if strings.HasSuffix(line, " total") {
+			continue
+		}
+
+		// Format: "<right-aligned count> <file path>"
+		// Trim left whitespace, then split at first whitespace
+		trimmed := strings.TrimLeft(line, " \t")
+		idx := strings.IndexAny(trimmed, " \t")
+		if idx < 0 {
+			continue
+		}
+
+		count, err := strconv.Atoi(trimmed[:idx])
 		if err != nil {
-			return nil
+			continue
 		}
 
-		// use relative path to fit .gitignore
-		rel, err := filepath.Rel(projectPath, path)
-		if err != nil {
-			return nil
-		}
-		// use slash / to fit .gitignore
-		relSlash := filepath.ToSlash(rel)
+		filePath := strings.TrimSpace(trimmed[idx+1:])
+		ext := strings.ToLower(filepath.Ext(filePath))
 
-		if d.IsDir() && d.Name() == ".git" {
-			return filepath.SkipDir
+		if _, excluded := excludeSet[ext]; excluded {
+			continue
 		}
 
-		if ignore != nil && ignore.MatchesPath(relSlash) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
+		totalLines += count
+	}
 
-		if d.IsDir() {
-			return nil
-		}
+	if err := scanner.Err(); err != nil {
+		return totalLines, fmt.Errorf("scan output: %w", err)
+	}
 
-		ext := strings.ToLower(filepath.Ext(path))
-		if _, ok := extSet[ext]; !ok {
-			return nil
-		}
-
-		n, err := countFileLines(path)
-		if err != nil {
-			return nil // ignore files without permission
-		}
-		totalLines += n
-		return nil
-	})
-
-	return totalLines, err
+	return totalLines, nil
 }
 
-func countFileLines(path string) (int, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-
-	count := 0
-	buf := make([]byte, 32*1024)
-	for {
-		n, err := f.Read(buf)
-		count += bytes.Count(buf[:n], []byte{'\n'})
-		if err != nil {
-			if err == io.EOF {
-				return count, nil
-			}
-			return count, err
-		}
-	}
-}
-
-// return 0 means there is no need to notice
+// NextThreshold returns the next millenary threshold that should trigger a notification.
+// Returns 0 when no new threshold has been crossed.
 func NextThreshold(currentLines, lastNotifiedThreshold int) int {
 	if currentLines <= 0 {
 		return 0

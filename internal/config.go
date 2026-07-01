@@ -20,13 +20,12 @@ type Config struct {
 	Extensions []string   `json:"extensions"`
 }
 
+// defaultExtensions 现在是排除列表 — 排除文档、配置、标记语言等非代码文件
 var defaultExtensions = []string{
-	".go", ".js", ".ts", ".jsx", ".tsx",
-	".py", ".java", ".c", ".cpp", ".h", ".hpp",
-	".cs", ".rb", ".php", ".swift", ".kt", ".rs",
-	".scala", ".vue", ".svelte", ".css", ".scss",
-	".less", ".html", ".sql", ".sh", ".bash", ".ps1",
-	".bat",
+	".json", ".md", ".txt", ".yaml", ".yml", ".toml",
+	".lock", ".sum", ".mod", ".cfg", ".ini", ".svg",
+	".css", ".scss", ".less", ".html", ".htm",
+	".xml", ".csv", ".tsv",
 }
 
 var configMu sync.Mutex

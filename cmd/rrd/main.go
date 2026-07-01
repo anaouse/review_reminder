@@ -113,7 +113,7 @@ func removePid() {
 	_ = os.Remove(path)
 }
 
-// setupLogger 将日志写到 ~/.review_reminder/daemon.log
+// setupLogger write daemon process log to ~/.review_reminder/daemon.log
 func setupLogger() error {
 	dir, err := internal.ConfigDir()
 	if err != nil {

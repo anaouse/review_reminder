@@ -8,20 +8,21 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	gitignore "github.com/sabhiram/go-gitignore"
 )
 
+// Watcher monitors .git/HEAD and .git/COMMIT_EDITMSG for changes
+// and triggers line-count / notification checks when a commit occurs on main/master.
 type Watcher struct {
 	fsWatcher *fsnotify.Watcher
 	mu        sync.Mutex
-	// projectDirs monitoring projects root dir
+	// projectDirs maps project root paths -> struct{}{}
 	projectDirs map[string]struct{}
-	// debounce to avoid count frequently
+	// debounce prevents rapid re-counts
 	debounce map[string]*time.Timer
 	stopCh   chan struct{}
 }
 
-// create a Watcher，which need use Run()
+// NewWatcher creates a Watcher. Call Run() to start the event loop.
 func NewWatcher() (*Watcher, error) {
 	fw, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -36,7 +37,7 @@ func NewWatcher() (*Watcher, error) {
 	return w, nil
 }
 
-// Reload monitoring dir when config updates
+// Reload synchronises the watched .git directories with the current project list.
 func (w *Watcher) Reload(projects []*Project) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -46,23 +47,19 @@ func (w *Watcher) Reload(projects []*Project) error {
 		newDirs[p.Path] = struct{}{}
 	}
 
-	// use deleted root dir to remove all sub dirs of deleted dir
+	// Remove .git dirs for projects that were removed from config
 	for dir := range w.projectDirs {
 		if _, ok := newDirs[dir]; !ok {
-			w.removeProjectDirs(dir)
+			w.removeGitDir(dir)
 			delete(w.projectDirs, dir)
 		}
 	}
 
-	// add new projects root dir
-	cfg, err := LoadConfig()
-	if err != nil {
-		return err
-	}
+	// Add .git dirs for newly added projects
 	for dir := range newDirs {
 		if _, ok := w.projectDirs[dir]; !ok {
-			if err := addDirsRecursive(w.fsWatcher, dir, cfg.Extensions); err != nil {
-				log.Printf("add watch %s: %v", dir, err)
+			if err := addGitDir(w.fsWatcher, dir); err != nil {
+				log.Printf("add git watch %s: %v", dir, err)
 				continue
 			}
 			w.projectDirs[dir] = struct{}{}
@@ -72,23 +69,13 @@ func (w *Watcher) Reload(projects []*Project) error {
 	return nil
 }
 
-// fsnotify monitor individual dir, it is not recursive
-// there are lots of paths like projectA and projectB in w.fsWatcher.WatchList()
-// we just remove the dirs in root dir which do not start with ..
-func (w *Watcher) removeProjectDirs(root string) {
-	for _, watched := range w.fsWatcher.WatchList() {
-		rel, err := filepath.Rel(root, watched)
-		if err != nil {
-			continue
-		}
-
-		if rel != ".." && (len(rel) < 2 || rel[:2] != "..") {
-			_ = w.fsWatcher.Remove(watched)
-		}
-	}
+// removeGitDir unwatches the .git directory for the given project root.
+func (w *Watcher) removeGitDir(root string) {
+	gitDir := filepath.Join(root, ".git")
+	_ = w.fsWatcher.Remove(gitDir)
 }
 
-// Run to receive events
+// Run starts the fsnotify event loop. Blocks until Stop() is called.
 func (w *Watcher) Run() {
 	for {
 		select {
@@ -108,25 +95,36 @@ func (w *Watcher) Run() {
 	}
 }
 
-// Stop the Watcher
+// Stop shuts down the Watcher.
 func (w *Watcher) Stop() {
 	close(w.stopCh)
 	_ = w.fsWatcher.Close()
 }
 
-//  handle event from file change with debouce mechinism
+// handleEvent processes a single fsnotify event.
+// We only care about changes to HEAD or COMMIT_EDITMSG inside .git.
 func (w *Watcher) handleEvent(event fsnotify.Event) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	projectPath := w.findProject(event.Name)
-	if projectPath == "" {
+	fileName := filepath.Base(event.Name)
+	if fileName != "HEAD" && fileName != "COMMIT_EDITMSG" {
 		return
 	}
 
-	// event received -> set a timer, timer end, check the project, if new event received, reset the timer
+	// Determine which project this .git directory belongs to
+	gitDir := filepath.Dir(event.Name) // e.g. D:\projects\foo\.git
+	projectPath := filepath.Dir(gitDir) // e.g. D:\projects\foo
+
+	w.mu.Lock()
+	_, known := w.projectDirs[projectPath]
+	w.mu.Unlock()
+	if !known {
+		return
+	}
+
+	// Debounce: reset timer on each new event, fire after 500ms of silence
+	w.mu.Lock()
 	if t, ok := w.debounce[projectPath]; ok {
 		t.Reset(500 * time.Millisecond)
+		w.mu.Unlock()
 		return
 	}
 
@@ -136,25 +134,23 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 		w.mu.Unlock()
 		w.checkProject(projectPath)
 	})
+	w.mu.Unlock()
 }
 
-// event contains file path, and this function find the project path using file path
-func (w *Watcher) findProject(filePath string) string {
-	for dir := range w.projectDirs {
-		rel, err := filepath.Rel(dir, filePath)
-		if err != nil {
-			continue
-		}
-		if len(rel) >= 2 && rel[:2] == ".." {
-			continue
-		}
-		return dir
-	}
-	return ""
-}
-
-// checkProject 统计项目行数，必要时发通知并更新配置
+// checkProject verifies the branch, counts lines via git, and notifies if needed.
 func (w *Watcher) checkProject(projectPath string) {
+	// 1. Check current branch — only main / master are counted
+	branch, err := GetCurrentBranch(projectPath)
+	if err != nil {
+		log.Printf("[%s] get branch: %v", projectPath, err)
+		return
+	}
+	if branch != "main" && branch != "master" {
+		log.Printf("[%s] branch=%s, skipping (not main/master)", projectPath, branch)
+		return
+	}
+
+	// 2. Load config
 	cfg, err := LoadConfig()
 	if err != nil {
 		log.Printf("load config: %v", err)
@@ -172,24 +168,27 @@ func (w *Watcher) checkProject(projectPath string) {
 		return
 	}
 
-	lines, err := CountLines(projectPath, cfg.Extensions)
+	// 3. Count lines via git
+	lines, err := GitCountLines(projectPath, cfg.Extensions)
 	if err != nil {
-		log.Printf("count lines %s: %v", projectPath, err)
+		log.Printf("[%s] git count lines: %v", projectPath, err)
 		return
 	}
 
-	// 每次扫描都更新行数，无论是否触发阈值
+	// 4. Always persist current line count
 	if err := UpdateProjectLines(projectPath, lines); err != nil {
-		log.Printf("update lines %s: %v", projectPath, err)
+		log.Printf("[%s] update lines: %v", projectPath, err)
 	}
 
+	// 5. Check threshold
 	threshold := NextThreshold(lines, project.LastNotifiedThreshold)
 	if threshold == 0 {
-		log.Printf("[%s] lines=%d, no threshold triggered", projectPath, lines)
+		log.Printf("[%s] branch=%s lines=%d, no threshold triggered", projectPath, branch, lines)
 		return
 	}
 
-	log.Printf("[%s] lines=%d threshold=%d → notify", projectPath, lines, threshold)
+	// 6. Notify & persist
+	log.Printf("[%s] branch=%s lines=%d threshold=%d → notify", projectPath, branch, lines, threshold)
 
 	if err := NotifyReview(projectPath, lines, threshold); err != nil {
 		log.Printf("notify: %v", err)
@@ -200,36 +199,12 @@ func (w *Watcher) checkProject(projectPath string) {
 	}
 }
 
-// add dirs to watcher recursively，ignore .git and dirs in gitignore
-func addDirsRecursive(fw *fsnotify.Watcher, root string, extensions []string) error {
-	var ignore *gitignore.GitIgnore
-	gitignorePath := filepath.Join(root, ".gitignore")
-	if _, err := os.Stat(gitignorePath); err == nil {
-		ignore, _ = gitignore.CompileIgnoreFile(gitignorePath)
+// addGitDir adds a project's .git directory to fsnotify.
+// We only watch the .git top-level directory — HEAD and COMMIT_EDITMSG live there.
+func addGitDir(fw *fsnotify.Watcher, projectRoot string) error {
+	gitDir := filepath.Join(projectRoot, ".git")
+	if _, err := os.Stat(gitDir); os.IsNotExist(err) {
+		return err
 	}
-
-	return filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if !d.IsDir() {
-			return nil
-		}
-
-		if d.Name() == ".git" {
-			return filepath.SkipDir
-		}
-
-		if ignore != nil {
-			rel, _ := filepath.Rel(root, path)
-			if ignore.MatchesPath(filepath.ToSlash(rel)) {
-				return filepath.SkipDir
-			}
-		}
-
-		if err := fw.Add(path); err != nil {
-			log.Printf("watch add dir %s: %v", path, err)
-		}
-		return nil
-	})
+	return fw.Add(gitDir)
 }
