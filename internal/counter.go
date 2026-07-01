@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // GetCurrentBranch returns the short branch name for the git repo at projectPath.
 func GetCurrentBranch(projectPath string) (string, error) {
 	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
 	cmd.Dir = projectPath
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse: %w", err)
@@ -31,6 +33,7 @@ func GitCountLines(projectPath string, excludeExtensions []string) (int, error) 
 	// bash -lc ensures git and xargs are available from Git Bash's environment
 	cmd := exec.Command("bash", "-lc", "git ls-files | xargs wc -l")
 	cmd.Dir = projectPath
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 
 	// CombinedOutput captures both stdout (wc results) and stderr (wc: ... error lines)
 	out, err := cmd.CombinedOutput()
