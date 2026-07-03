@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // Project represents a monitored project
@@ -12,6 +13,7 @@ type Project struct {
 	Path                  string `json:"path"`
 	LastNotifiedThreshold int    `json:"last_notified_threshold"`
 	CurrentLines          int    `json:"current_lines"`
+	LastUpdated           string `json:"last_updated"`
 }
 
 // Config is the persistent configuration structure
@@ -185,6 +187,7 @@ func UpdateProjectLines(path string, lines int) error {
 	for _, p := range cfg.Projects {
 		if p.Path == path {
 			p.CurrentLines = lines
+			p.LastUpdated = time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05")
 			return SaveConfig(cfg)
 		}
 	}

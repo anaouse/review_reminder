@@ -18,8 +18,9 @@ type Watcher struct {
 	// projectDirs maps project root paths -> struct{}{}
 	projectDirs map[string]struct{}
 	// debounce prevents rapid re-counts
-	debounce map[string]*time.Timer
-	stopCh   chan struct{}
+	debounce  map[string]*time.Timer
+	stopCh    chan struct{}
+	lastDate  string // last observed date for daily snapshot (UTC+8)
 }
 
 // NewWatcher creates a Watcher. Call Run() to start the event loop.
@@ -77,6 +78,13 @@ func (w *Watcher) removeGitDir(root string) {
 
 // Run starts the fsnotify event loop. Blocks until Stop() is called.
 func (w *Watcher) Run() {
+	// Seed lastDate with today so we don't record a snapshot on startup
+	cst := time.FixedZone("CST", 8*3600)
+	w.lastDate = time.Now().In(cst).Format("2006-01-02")
+
+	ticker := time.NewTicker(10 * time.Minute)
+	defer ticker.Stop()
+
 	for {
 		select {
 		case event, ok := <-w.fsWatcher.Events:
@@ -89,6 +97,19 @@ func (w *Watcher) Run() {
 				return
 			}
 			log.Printf("watcher error: %v", err)
+		case <-ticker.C:
+			today := time.Now().In(cst).Format("2006-01-02")
+			if w.lastDate != today {
+				cfg, err := LoadConfig()
+				if err != nil {
+					log.Printf("daily snapshot: load config: %v", err)
+				} else if err := RecordDaily(w.lastDate, cfg.Projects); err != nil {
+					log.Printf("daily snapshot: %v", err)
+				} else {
+					log.Printf("daily snapshot: recorded %s with %d projects", w.lastDate, len(cfg.Projects))
+				}
+				w.lastDate = today
+			}
 		case <-w.stopCh:
 			return
 		}
